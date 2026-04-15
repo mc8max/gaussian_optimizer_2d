@@ -1,0 +1,22 @@
+# Python
+__pycache__/
+*.py[cod]
+*.egg-info/
+dist/
+build/
+
+# uv / venv
+.venv/
+.uv/
+
+# Jupyter
+.ipynb_checkpoints/
+
+# Output
+outputs/
+*.png
+*.jpg
+*.jpeg
+
+# OS
+.DS_Store
