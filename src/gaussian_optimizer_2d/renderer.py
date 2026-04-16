@@ -9,7 +9,9 @@ def render(
     """Rasterize a set of 2D Gaussians into an image.
 
     Coordinates are in normalised [0, 1] image space.
-    Gaussians are composited front-to-back (index 0 is on top).
+    Blending uses weighted average: each Gaussian's color is weighted by its
+    alpha relative to the total alpha at that pixel. Order-independent and
+    fully differentiable.
 
     Args:
         gaussians: Dict with keys means (N,2), scales (N,2), rotations (N,1),
@@ -28,11 +30,13 @@ def render(
     colors = gaussians["colors"]         # (N, 3)
     device = means.device
 
-    # --- pixel grid (H, W, 2) in [0, 1] ---
+    # Assign each pixel a continuous (x, y) coordinate in [0, 1].
+    # These coordinates are later subtracted from Gaussian means to compute
+    # per-pixel distances, which drive the Mahalanobis density evaluation.
     ys = torch.linspace(0.0, 1.0, height, device=device)
     xs = torch.linspace(0.0, 1.0, width, device=device)
     grid_y, grid_x = torch.meshgrid(ys, xs, indexing="ij")
-    pixels = torch.stack([grid_x, grid_y], dim=-1)  # (H, W, 2)
+    pixels = torch.stack([grid_x, grid_y], dim=-1)  # (H, W, 2)  — last dim is (x, y)
 
     # --- per-Gaussian inverse covariance (analytic 2×2) ---
     # Σ = R diag(s²) Rᵀ  →  Σ⁻¹ = R diag(1/s²) Rᵀ
@@ -59,18 +63,16 @@ def render(
     )  # (H, W, N)
     density = torch.exp(-0.5 * mahal2)  # (H, W, N)
 
-    # --- front-to-back alpha compositing ---
+    # --- weighted average blending ---
     # alpha_i = opacity_i * density_i
     alpha = opacities.squeeze(-1) * density  # (H, W, N)
 
-    # canvas starts transparent (black background)
-    image = torch.zeros(height, width, 3, device=device)
-    transmittance = torch.ones(height, width, device=device)
+    # sum of alpha-weighted colors across all Gaussians
+    weighted = (alpha.unsqueeze(-1) * colors).sum(dim=2)        # (H, W, 3)
 
-    for i in range(means.shape[0]):
-        a_i = alpha[..., i]                          # (H, W)
-        contrib = transmittance * a_i                # (H, W)
-        image += contrib.unsqueeze(-1) * colors[i]  # (H, W, 3)
-        transmittance = transmittance * (1.0 - a_i)
+    # normalise by total alpha; epsilon guards against division by zero in
+    # empty regions where no Gaussian is present
+    total_alpha = alpha.sum(dim=2, keepdim=True).clamp(min=1e-8)  # (H, W, 1)
+    image = weighted / total_alpha                                  # (H, W, 3)
 
     return image.clamp(0.0, 1.0).permute(2, 0, 1)  # (3, H, W)
