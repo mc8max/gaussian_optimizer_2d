@@ -20,3 +20,5 @@ outputs/
 
 # OS
 .DS_Store
+
+notebooks/test.ipynb
