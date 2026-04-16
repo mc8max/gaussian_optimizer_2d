@@ -18,7 +18,7 @@ at all.
 
 ---
 
-## Approach 1: Front-to-back alpha compositing (current)
+## Approach 1: Front-to-back alpha compositing
 
 Each Gaussian is layered on top of the canvas using a running transmittance
 that tracks how much "room" is left at each pixel.
@@ -95,7 +95,7 @@ image = (alpha.unsqueeze(-1) * colors).sum(dim=2).clamp(0, 1)
 
 ---
 
-## Approach 3: Weighted average
+## Approach 3: Weighted average (current)
 
 Each Gaussian's color is weighted by its alpha relative to the total alpha at
 that pixel, so contributions sum to exactly 1.
