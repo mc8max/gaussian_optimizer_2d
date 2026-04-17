@@ -1,12 +1,29 @@
 from dataclasses import dataclass, field
+from enum import Enum
 
 import torch
+import torch.optim.lr_scheduler as lr_sched
 
 from .gaussian2d import Gaussian2DScene
 from .ground_truth import GroundTruth, generate_ground_truth
 from .initializer import InitLevel, initialize_scene
 from .loss import L1SSIMLoss
 from .renderer import render
+
+
+class LRSchedule(Enum):
+    """Learning rate schedule applied over the course of training.
+
+    NONE        — Constant learning rate throughout.
+    COSINE      — Cosine annealing from lr down to lr_min over all iterations.
+                  Recommended default: allows fast early progress while settling
+                  cleanly near the minimum.
+    EXPONENTIAL — Multiply lr by lr_decay_gamma each step.
+    """
+
+    NONE = "none"
+    COSINE = "cosine"
+    EXPONENTIAL = "exponential"
 
 
 @dataclass
@@ -18,7 +35,10 @@ class TrainConfig:
         height:          Image height in pixels.
         width:           Image width in pixels.
         n_iterations:    Number of gradient steps.
-        lr:              Adam learning rate.
+        lr:              Initial Adam learning rate.
+        lr_schedule:     Learning rate schedule. Defaults to COSINE.
+        lr_min:          Minimum lr for COSINE schedule.
+        lr_decay_gamma:  Multiplicative decay factor for EXPONENTIAL schedule.
         log_every:       Print loss every this many steps. 0 to disable.
         init_level:      How closely the scene is initialised relative to ground truth.
         snapshot_steps:  Steps at which to capture a rendered image. Step 0 and
@@ -31,6 +51,9 @@ class TrainConfig:
     width: int = 128
     n_iterations: int = 1000
     lr: float = 1e-2
+    lr_schedule: LRSchedule = LRSchedule.COSINE
+    lr_min: float = 1e-5
+    lr_decay_gamma: float = 0.995
     log_every: int = 100
     init_level: InitLevel = InitLevel.RANDOM
     snapshot_steps: list[int] = field(default_factory=list)
@@ -83,6 +106,7 @@ def train(
         )
     scene = initialize_scene(ground_truth, config.init_level)
     optimizer = torch.optim.Adam(scene.parameters(), lr=config.lr)
+    scheduler = _make_scheduler(optimizer, config)
     loss_fn = L1SSIMLoss().to(config.device)
 
     losses: list[float] = []
@@ -94,11 +118,14 @@ def train(
         loss = loss_fn(image, ground_truth.tensor)
         loss.backward()
         optimizer.step()
+        if scheduler is not None:
+            scheduler.step()
 
         if config.log_every > 0 and step % config.log_every == 0:
             loss_val = loss.item()
+            lr_val = optimizer.param_groups[0]["lr"]
             losses.append(loss_val)
-            print(f"step {step:4d}  loss {loss_val:.6f}")
+            print(f"step {step:4d}  loss {loss_val:.6f}  lr {lr_val:.2e}")
 
         if step in capture_at:
             with torch.no_grad():
@@ -110,6 +137,27 @@ def train(
         losses=losses,
         snapshots=snapshots,
     )
+
+
+# ---------------------------------------------------------------------------
+# Internal helpers
+# ---------------------------------------------------------------------------
+
+def _make_scheduler(
+    optimizer: torch.optim.Optimizer,
+    config: TrainConfig,
+) -> torch.optim.lr_scheduler.LRScheduler | None:
+    if config.lr_schedule == LRSchedule.NONE:
+        return None
+    if config.lr_schedule == LRSchedule.COSINE:
+        return lr_sched.CosineAnnealingLR(
+            optimizer,
+            T_max=config.n_iterations,
+            eta_min=config.lr_min,
+        )
+    if config.lr_schedule == LRSchedule.EXPONENTIAL:
+        return lr_sched.ExponentialLR(optimizer, gamma=config.lr_decay_gamma)
+    raise ValueError(f"Unknown lr_schedule: {config.lr_schedule}")
 
 
 if __name__ == "__main__":
