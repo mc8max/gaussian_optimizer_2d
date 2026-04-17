@@ -1,11 +1,11 @@
 from dataclasses import dataclass, field
 
 import torch
-import torch.nn.functional as F
 
 from .gaussian2d import Gaussian2DScene
 from .ground_truth import GroundTruth, generate_ground_truth
 from .initializer import InitLevel, initialize_scene
+from .loss import L1SSIMLoss
 from .renderer import render
 
 
@@ -83,6 +83,7 @@ def train(
         )
     scene = initialize_scene(ground_truth, config.init_level)
     optimizer = torch.optim.Adam(scene.parameters(), lr=config.lr)
+    loss_fn = L1SSIMLoss().to(config.device)
 
     losses: list[float] = []
     snapshots: dict[int, torch.Tensor] = {}
@@ -90,7 +91,7 @@ def train(
     for step in range(config.n_iterations):
         optimizer.zero_grad()
         image = render(scene(), config.height, config.width)
-        loss = F.mse_loss(image, ground_truth.tensor)
+        loss = loss_fn(image, ground_truth.tensor)
         loss.backward()
         optimizer.step()
 

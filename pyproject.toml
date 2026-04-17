@@ -9,6 +9,7 @@ dependencies = [
     "numpy>=1.26.0",
     "matplotlib>=3.8.0",
     "pillow>=10.0.0",
+    "kornia>=0.7.0",
 ]
 
 [project.optional-dependencies]
