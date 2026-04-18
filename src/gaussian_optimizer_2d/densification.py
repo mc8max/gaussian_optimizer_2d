@@ -166,7 +166,7 @@ def densify(
     new_optimizer = torch.optim.Adam(scene.parameters(), lr=lr)
     _transfer_optimizer_state(
         new_optimizer, old_adam_state,
-        keep, clone_mask, split_mask,
+        alive, keep, clone_mask, split_mask,
     )
     state.reset(scene.n_gaussians, device)
 
@@ -185,6 +185,7 @@ def densify(
 def _transfer_optimizer_state(
     new_optimizer: torch.optim.Adam,
     old_states: list[dict],
+    alive: torch.Tensor,
     keep: torch.Tensor,
     clone_mask: torch.Tensor,
     split_mask: torch.Tensor,
@@ -206,16 +207,20 @@ def _transfer_optimizer_state(
         new_optimizer: Freshly created Adam with new scene parameters.
         old_states:    List of per-parameter Adam state dicts from the old
                        optimizer, in the same order as scene.parameters().
-        keep:          Bool mask of surviving original Gaussians.
-        clone_mask:    Bool mask of Gaussians that were cloned.
-        split_mask:    Bool mask of Gaussians that were split.
+        alive:         Bool mask (size N) of Gaussians that survived pruning.
+                       Applied first to reduce old states from N → M before
+                       keep/clone_mask/split_mask (which are M-sized) are used.
+        keep:          Bool mask (size M) of surviving original Gaussians.
+        clone_mask:    Bool mask (size M) of Gaussians that were cloned.
+        split_mask:    Bool mask (size M) of Gaussians that were split.
     """
     for new_param, old_state in zip(new_optimizer.param_groups[0]["params"], old_states):
         if not old_state:
             continue  # parameter had no accumulated state yet
 
-        exp_avg    = old_state["exp_avg"]     # (N, ...)
-        exp_avg_sq = old_state["exp_avg_sq"]  # (N, ...)
+        # prune first: reduce (N, ...) → (M, ...) to match post-prune masks
+        exp_avg    = old_state["exp_avg"][alive]     # (M, ...)
+        exp_avg_sq = old_state["exp_avg_sq"][alive]  # (M, ...)
         step       = old_state["step"]
 
         n_split = int(split_mask.sum())
