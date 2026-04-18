@@ -3,6 +3,7 @@ from enum import Enum
 import time
 
 import torch
+import torch.nn as nn
 import torch.optim.lr_scheduler as lr_sched
 
 from .densification import DensificationState, DensifyConfig, densify
@@ -11,6 +12,19 @@ from .ground_truth import GroundTruth, generate_ground_truth
 from .initializer import InitLevel, initialize_scene
 from .loss import L1SSIMLoss
 from .renderer import render
+
+
+class LossType(Enum):
+    """Loss function used during training.
+
+    MSE     — Mean squared error. Fast and simple, but treats all pixels
+              equally and produces blurry results on ambiguous scenes.
+    L1_SSIM — Combined L1 + (1-SSIM) loss following the 3DGS convention
+              (alpha=0.15). Captures structural similarity and sharpness.
+    """
+
+    MSE     = "mse"
+    L1_SSIM = "l1_ssim"
 
 
 class LRSchedule(Enum):
@@ -46,6 +60,7 @@ class TrainConfig:
         width:           Image width in pixels.
         n_iterations:    Number of gradient steps.
         lr:              Initial Adam learning rate.
+        loss_type:       Loss function to use. Defaults to L1_SSIM.
         lr_schedule:     Learning rate schedule. Defaults to COSINE.
         lr_min:          Minimum lr for COSINE schedule.
         lr_decay_gamma:  Multiplicative decay factor for EXPONENTIAL schedule.
@@ -62,6 +77,7 @@ class TrainConfig:
     width: int = 128
     n_iterations: int = 1000
     lr: float = 1e-2
+    loss_type: LossType = LossType.L1_SSIM
     lr_schedule: LRSchedule = LRSchedule.COSINE
     lr_min: float = 1e-5
     lr_decay_gamma: float = 0.995
@@ -158,7 +174,7 @@ def train(
     scene = initialize_scene(ground_truth, config.init_level)
     optimizer = torch.optim.Adam(scene.parameters(), lr=config.lr)
     scheduler = _make_scheduler(optimizer, config)
-    loss_fn = L1SSIMLoss().to(config.device)
+    loss_fn = _make_loss(config).to(config.device)
     _render = (
         torch.compile(render, mode="default")
         if hasattr(torch, "compile") and config.device.type == "cuda"
@@ -248,6 +264,14 @@ def train(
 # ---------------------------------------------------------------------------
 # Internal helpers
 # ---------------------------------------------------------------------------
+
+def _make_loss(config: TrainConfig) -> nn.Module:
+    if config.loss_type == LossType.MSE:
+        return nn.MSELoss()
+    if config.loss_type == LossType.L1_SSIM:
+        return L1SSIMLoss()
+    raise ValueError(f"Unknown loss_type: {config.loss_type}")
+
 
 def _make_scheduler(
     optimizer: torch.optim.Optimizer,
