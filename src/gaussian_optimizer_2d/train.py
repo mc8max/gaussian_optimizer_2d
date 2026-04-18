@@ -151,6 +151,11 @@ def train(
     optimizer = torch.optim.Adam(scene.parameters(), lr=config.lr)
     scheduler = _make_scheduler(optimizer, config)
     loss_fn = L1SSIMLoss().to(config.device)
+    _render = (
+        torch.compile(render, mode="default")
+        if hasattr(torch, "compile") and config.device.type == "cuda"
+        else render
+    )
 
     densify_cfg = config.densify
     densify_state = (
@@ -169,7 +174,7 @@ def train(
         step_start = time.perf_counter()
 
         optimizer.zero_grad()
-        image = render(scene(), config.height, config.width)
+        image = _render(scene(), config.height, config.width)
         loss = loss_fn(image, ground_truth.tensor)
         loss.backward()
 
@@ -217,7 +222,7 @@ def train(
 
         if step in capture_at:
             with torch.no_grad():
-                snapshots[step] = render(scene(), config.height, config.width).cpu()
+                snapshots[step] = _render(scene(), config.height, config.width).cpu()
 
     total_s = time.perf_counter() - train_start
     timing = TimingStats(total_s=total_s, step_times_s=step_times)
