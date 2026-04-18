@@ -8,6 +8,7 @@ import torch
 from PIL import Image
 
 from .renderer import render
+from .utils import resolve_device
 
 
 @dataclass(frozen=True)
@@ -52,7 +53,7 @@ def generate_ground_truth(
     Returns:
         GroundTruth with a float tensor for training and a PIL image for saving.
     """
-    device = _resolve_device(device)
+    device = resolve_device(device)
     with torch.no_grad():
         params = {
             "means":     torch.rand(n_gaussians, 2, device=device),
@@ -83,7 +84,7 @@ def generate_grid_ground_truth(
         width: Image width in pixels.
         device: Torch device to use. Auto-detected if None.
     """
-    device = _resolve_device(device)
+    device = resolve_device(device)
     n = n_rows * n_cols
     margin = 0.12
 
@@ -121,7 +122,7 @@ def generate_rings_ground_truth(
         width: Image width in pixels.
         device: Torch device to use. Auto-detected if None.
     """
-    device = _resolve_device(device)
+    device = resolve_device(device)
     all_means, all_scales, all_rotations, all_opacities, all_colors = [], [], [], [], []
 
     ring_colors = _hsv_palette(n_rings, saturation=0.8, value=0.95, device=device)
@@ -176,7 +177,7 @@ def generate_stripes_ground_truth(
         width: Image width in pixels.
         device: Torch device to use. Auto-detected if None.
     """
-    device = _resolve_device(device)
+    device = resolve_device(device)
     n_per_stripe = 6
     margin = 0.08
 
@@ -214,16 +215,6 @@ def generate_stripes_ground_truth(
 # Internal helpers
 # ---------------------------------------------------------------------------
 
-def _resolve_device(device: torch.device | None) -> torch.device:
-    if device is not None:
-        return device
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-    return torch.device("cpu")
-
-
 def _render_ground_truth(
     params: dict[str, torch.Tensor],
     height: int,
@@ -244,6 +235,6 @@ def _hsv_palette(
     device: torch.device | None = None,
 ) -> torch.Tensor:
     """Return (n, 3) RGB tensor with evenly spaced hues."""
-    device = _resolve_device(device)
+    device = resolve_device(device)
     rgb = [colorsys.hsv_to_rgb(i / n, saturation, value) for i in range(n)]
     return torch.tensor(rgb, dtype=torch.float32, device=device)

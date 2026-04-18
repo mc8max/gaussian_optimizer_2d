@@ -12,6 +12,7 @@ from .ground_truth import GroundTruth, generate_ground_truth
 from .initializer import InitLevel, initialize_scene
 from .loss import L1SSIMLoss
 from .renderer import render
+from .utils import resolve_device
 
 
 class LossType(Enum):
@@ -40,14 +41,6 @@ class LRSchedule(Enum):
     NONE = "none"
     COSINE = "cosine"
     EXPONENTIAL = "exponential"
-
-
-def _default_device() -> torch.device:
-    if torch.cuda.is_available():
-        return torch.device("cuda")
-    if torch.backends.mps.is_available():
-        return torch.device("mps")
-    return torch.device("cpu")
 
 
 @dataclass
@@ -85,7 +78,7 @@ class TrainConfig:
     init_level: InitLevel = InitLevel.RANDOM
     snapshot_steps: list[int] = field(default_factory=list)
     densify: DensifyConfig | None = field(default_factory=DensifyConfig)
-    device: torch.device = field(default_factory=_default_device)
+    device: torch.device = field(default_factory=resolve_device)
 
 
 @dataclass
