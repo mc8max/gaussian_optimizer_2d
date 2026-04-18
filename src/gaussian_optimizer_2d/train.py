@@ -1,5 +1,6 @@
 from dataclasses import dataclass, field
 from enum import Enum
+import time
 
 import torch
 import torch.optim.lr_scheduler as lr_sched
@@ -64,6 +65,43 @@ class TrainConfig:
 
 
 @dataclass
+class TimingStats:
+    """Wall-clock timing collected during a training run.
+
+    Attributes:
+        total_s:      Total training time in seconds.
+        step_times_s: Per-step wall time in seconds (one entry per step).
+    """
+
+    total_s: float
+    step_times_s: list[float]
+
+    @property
+    def mean_ms(self) -> float:
+        return (sum(self.step_times_s) / len(self.step_times_s) * 1000) if self.step_times_s else 0.0
+
+    @property
+    def min_ms(self) -> float:
+        return min(self.step_times_s) * 1000 if self.step_times_s else 0.0
+
+    @property
+    def max_ms(self) -> float:
+        return max(self.step_times_s) * 1000 if self.step_times_s else 0.0
+
+    @property
+    def steps_per_sec(self) -> float:
+        return len(self.step_times_s) / self.total_s if self.total_s > 0 else 0.0
+
+    def summary(self) -> str:
+        return (
+            f"total={self.total_s:.2f}s  "
+            f"mean={self.mean_ms:.2f}ms/step  "
+            f"min={self.min_ms:.2f}ms  max={self.max_ms:.2f}ms  "
+            f"throughput={self.steps_per_sec:.1f} steps/s"
+        )
+
+
+@dataclass
 class TrainResult:
     """Output of a completed training run.
 
@@ -73,12 +111,14 @@ class TrainResult:
         losses:       Loss value recorded at each logged step.
         snapshots:    Dict mapping step number to a rendered (3, H, W) tensor.
                       Always contains step 0 and the final step.
+        timing:       Wall-clock timing statistics for the run.
     """
 
     scene: Gaussian2DScene
     ground_truth: GroundTruth
     losses: list[float]
     snapshots: dict[int, torch.Tensor]
+    timing: TimingStats
 
 
 def train(
@@ -121,8 +161,13 @@ def train(
 
     losses: list[float] = []
     snapshots: dict[int, torch.Tensor] = {}
+    step_times: list[float] = []
+    interval_start = time.perf_counter()
+    train_start = interval_start
 
     for step in range(config.n_iterations):
+        step_start = time.perf_counter()
+
         optimizer.zero_grad()
         image = render(scene(), config.height, config.width)
         loss = loss_fn(image, ground_truth.tensor)
@@ -153,22 +198,37 @@ def train(
                 group["initial_lr"] = config.lr
             scheduler = _make_scheduler(optimizer, config, last_epoch=step)
 
+        step_times.append(time.perf_counter() - step_start)
+
         if config.log_every > 0 and step % config.log_every == 0:
             loss_val = loss.item()
             lr_val = optimizer.param_groups[0]["lr"]
             losses.append(loss_val)
-            print(f"step {step:4d}  loss {loss_val:.6f}  lr {lr_val:.2e}"
-                  f"  n={scene.n_gaussians}")
+
+            interval_steps = step_times[-config.log_every:] if step > 0 else step_times
+            interval_elapsed = time.perf_counter() - interval_start
+            avg_ms = sum(interval_steps) / len(interval_steps) * 1000
+            print(
+                f"step {step:4d}  loss {loss_val:.6f}  lr {lr_val:.2e}"
+                f"  n={scene.n_gaussians}"
+                f"  {avg_ms:.1f}ms/step  {interval_elapsed:.2f}s"
+            )
+            interval_start = time.perf_counter()
 
         if step in capture_at:
             with torch.no_grad():
                 snapshots[step] = render(scene(), config.height, config.width).cpu()
+
+    total_s = time.perf_counter() - train_start
+    timing = TimingStats(total_s=total_s, step_times_s=step_times)
+    print(f"\n[timing] {timing.summary()}")
 
     return TrainResult(
         scene=scene,
         ground_truth=ground_truth,
         losses=losses,
         snapshots=snapshots,
+        timing=timing,
     )
 
 
