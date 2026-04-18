@@ -28,6 +28,14 @@ class LRSchedule(Enum):
     EXPONENTIAL = "exponential"
 
 
+def _default_device() -> torch.device:
+    if torch.cuda.is_available():
+        return torch.device("cuda")
+    if torch.backends.mps.is_available():
+        return torch.device("mps")
+    return torch.device("cpu")
+
+
 @dataclass
 class TrainConfig:
     """Hyperparameters for a training run.
@@ -61,7 +69,7 @@ class TrainConfig:
     init_level: InitLevel = InitLevel.RANDOM
     snapshot_steps: list[int] = field(default_factory=list)
     densify: DensifyConfig | None = field(default_factory=DensifyConfig)
-    device: torch.device = field(default_factory=lambda: torch.device("cpu"))
+    device: torch.device = field(default_factory=_default_device)
 
 
 @dataclass

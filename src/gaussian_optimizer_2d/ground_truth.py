@@ -33,7 +33,7 @@ def generate_ground_truth(
     n_gaussians: int,
     height: int,
     width: int,
-    device: torch.device = torch.device("cpu"),
+    device: torch.device | None = None,
 ) -> GroundTruth:
     """Render a ground truth image from randomly sampled 2D Gaussians.
 
@@ -46,6 +46,14 @@ def generate_ground_truth(
     Returns:
         GroundTruth with a float tensor for training and a PIL image for saving.
     """
+    if device is None:
+        if torch.cuda.is_available():
+            device = torch.device("cuda")
+        elif torch.backends.mps.is_available():
+            device = torch.device("mps")
+        else:
+            device = torch.device("cpu")
+
     with torch.no_grad():
         params = {
             "means":     torch.rand(n_gaussians, 2, device=device),
