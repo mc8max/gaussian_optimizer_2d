@@ -23,6 +23,24 @@ class Gaussian2DScene(nn.Module):
         self.opacities = nn.Parameter(torch.ones(n_gaussians, 1) * 0.5)
         self.colors = nn.Parameter(torch.rand(n_gaussians, 3))
 
+    def replace_tensors(self, new_params: dict[str, torch.Tensor]) -> None:
+        """Replace all parameter tensors in-place with new ones.
+
+        Used by densification to grow the scene without rebuilding the module.
+        The optimizer must be rebuilt after calling this, since the parameter
+        identities change.
+
+        Args:
+            new_params: Dict with keys means, scales, rotations, opacities,
+                        colors — same layout as used in forward().
+        """
+        self.means     = nn.Parameter(new_params["means"])
+        self.scales    = nn.Parameter(new_params["scales"])
+        self.rotations = nn.Parameter(new_params["rotations"])
+        self.opacities = nn.Parameter(new_params["opacities"])
+        self.colors    = nn.Parameter(new_params["colors"])
+        self.n_gaussians = self.means.shape[0]
+
     def forward(self) -> dict[str, torch.Tensor]:
         return {
             "means": self.means,

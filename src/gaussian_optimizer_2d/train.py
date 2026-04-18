@@ -4,6 +4,7 @@ from enum import Enum
 import torch
 import torch.optim.lr_scheduler as lr_sched
 
+from .densification import DensificationState, DensifyConfig, densify
 from .gaussian2d import Gaussian2DScene
 from .ground_truth import GroundTruth, generate_ground_truth
 from .initializer import InitLevel, initialize_scene
@@ -43,6 +44,7 @@ class TrainConfig:
         init_level:      How closely the scene is initialised relative to ground truth.
         snapshot_steps:  Steps at which to capture a rendered image. Step 0 and
                          the final step are always captured automatically.
+        densify:         Densification config. Pass None to disable.
         device:          Torch device to use.
     """
 
@@ -57,6 +59,7 @@ class TrainConfig:
     log_every: int = 100
     init_level: InitLevel = InitLevel.RANDOM
     snapshot_steps: list[int] = field(default_factory=list)
+    densify: DensifyConfig | None = field(default_factory=DensifyConfig)
     device: torch.device = field(default_factory=lambda: torch.device("cpu"))
 
 
@@ -109,6 +112,13 @@ def train(
     scheduler = _make_scheduler(optimizer, config)
     loss_fn = L1SSIMLoss().to(config.device)
 
+    densify_cfg = config.densify
+    densify_state = (
+        DensificationState(scene.n_gaussians, config.device)
+        if densify_cfg is not None and densify_cfg.enabled
+        else None
+    )
+
     losses: list[float] = []
     snapshots: dict[int, torch.Tensor] = {}
 
@@ -117,15 +127,38 @@ def train(
         image = render(scene(), config.height, config.width)
         loss = loss_fn(image, ground_truth.tensor)
         loss.backward()
+
+        # accumulate gradient norms before optimizer clears them
+        if densify_state is not None and scene.means.grad is not None:
+            densify_state.accumulate(scene.means.grad)
+
         optimizer.step()
         if scheduler is not None:
             scheduler.step()
+
+        # densification
+        if (
+            densify_state is not None
+            and densify_cfg is not None
+            and step > 0
+            and step % densify_cfg.every_n_steps == 0
+            and scene.n_gaussians < densify_cfg.max_gaussians
+        ):
+            current_lr = optimizer.param_groups[0]["lr"]
+            scene, optimizer, _ = densify(
+                scene, optimizer, densify_state, densify_cfg, lr=current_lr
+            )
+            # set initial_lr so the scheduler can resume from the current position
+            for group in optimizer.param_groups:
+                group["initial_lr"] = config.lr
+            scheduler = _make_scheduler(optimizer, config, last_epoch=step)
 
         if config.log_every > 0 and step % config.log_every == 0:
             loss_val = loss.item()
             lr_val = optimizer.param_groups[0]["lr"]
             losses.append(loss_val)
-            print(f"step {step:4d}  loss {loss_val:.6f}  lr {lr_val:.2e}")
+            print(f"step {step:4d}  loss {loss_val:.6f}  lr {lr_val:.2e}"
+                  f"  n={scene.n_gaussians}")
 
         if step in capture_at:
             with torch.no_grad():
@@ -146,6 +179,7 @@ def train(
 def _make_scheduler(
     optimizer: torch.optim.Optimizer,
     config: TrainConfig,
+    last_epoch: int = -1,
 ) -> torch.optim.lr_scheduler.LRScheduler | None:
     if config.lr_schedule == LRSchedule.NONE:
         return None
@@ -154,9 +188,14 @@ def _make_scheduler(
             optimizer,
             T_max=config.n_iterations,
             eta_min=config.lr_min,
+            last_epoch=last_epoch,
         )
     if config.lr_schedule == LRSchedule.EXPONENTIAL:
-        return lr_sched.ExponentialLR(optimizer, gamma=config.lr_decay_gamma)
+        return lr_sched.ExponentialLR(
+            optimizer,
+            gamma=config.lr_decay_gamma,
+            last_epoch=last_epoch,
+        )
     raise ValueError(f"Unknown lr_schedule: {config.lr_schedule}")
 
 
